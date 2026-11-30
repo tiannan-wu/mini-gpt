@@ -21,3 +21,9 @@ venv/
 *.log
 scratch.py
 learn.py
+
+# 模型生成的样本
+generated/
+
+# 导出产物（用 export_to_py.py 重新生成）
+model_weights.py

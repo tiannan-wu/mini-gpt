@@ -1,62 +1,131 @@
-# W2（12.07–12.13）手写 Transformer：注意力 + BPE + 10M GPT
+# mini-gpt
 
-## 本周目标
+A 4.88M-parameter GPT trained from scratch on 100 MB of Python source code,
+with a hand-written byte-level BPE tokenizer and multi-head attention.
 
-不调用 `nn.MultiheadAttention`、不调用 `transformers`，从零写出一个能训练的 GPT（约 10M 参数），
-在 tiny-shakespeare 上把 loss 降到 1.5 以下。**判断标准只有一个：能自己推导每个张量的形状。**
+> 中文笔记 / Chinese notes:
+> - [notes-2026-11-29.md](notes-2026-11-29.md) — attention 形状链、softmax、FFN、残差
+> - [notes-2026-11-30.md](notes-2026-11-30.md) — 训练实验、过拟合判断、对照实验的方法论
+> - [review-02.md](review-02.md) — 复盘：三个教训，五个面试点
+> - [WEEK-PLAN.md](WEEK-PLAN.md) — 这一周的施工图（每日安排、验收标准）
 
-## 每日安排
+Everything is written by hand: no `nn.MultiheadAttention`, no tokenizer
+library. The attention block is verified element-wise against
+`F.scaled_dot_product_attention` — **max |diff| = 0.0**.
 
-| 天 | 任务 | 时间 |
-|---|---|---|
-| 一 | 精读 Attention 论文第 3 节；手推 Q/K/V 形状；写 `SingleHeadAttention` | 6h |
-| 二 | 写多头版（`reshape`+`transpose` 那一步最容易错）；加 causal mask | 6h |
-| 三 | 写 BPE：训练 + encode + decode，中英文各测一遍 | 6h |
-| 四 | 组装 GPT：Embedding + N×Block + LM head + weight tying | 6h |
-| 五 | 训 tiny-shakespeare，调 lr / warmup，loss 降到 1.5 以下；画曲线；博客草稿 | 6h |
-| 六/日 | 补落后 / 休息 | |
+## Results
 
-## 阅读清单
+| item | value |
+|---|---|
+| parameters | **4,882,596** (C=256, L=6, H=8, T=256) |
+| corpus | 100 MB Python source (stdlib + site-packages), vocab 159 |
+| training | **10,800 steps** (early stopped), 88.5M tokens ≈ 0.88 epoch |
+| best val loss | **1.0857** @ step 9,800 |
+| initial loss | 5.26 (vs `ln(159) = 5.07`, i.e. random guessing) |
+| attention check | max abs diff = **0.0** vs torch SDPA |
 
-| 材料 | 读什么 | 花多久 |
-|---|---|---|
-| *Attention Is All You Need* | 3.1–3.2 节（Scaled Dot-Product / Multi-Head），公式 (1)(2) | 1h |
-| Karpathy《Let's build GPT》 | 只看他讲 mask 和多头拼接的部分，**代码自己写** | 2h |
-| *Neural Machine Translation of Rare Words with Subword Units*（BPE 原论文） | 第 3 节算法 | 40 min |
-| Karpathy `minbpe` 仓库 | 对照自己的实现，只看 `train` 的合并循环 | 30 min |
-| nanoGPT 的 `model.py` | 训练完再看，检查自己漏了什么 | 30 min |
+Loss 1.0857 means the model assigns **33.7 %** probability to the correct next
+character on average; uniform guessing would give 0.63 %.
 
-## 验收标准
+## What it learned (and what it didn't)
 
-- [ ] 手推并写在 README 里：输入 `(B, T)` → embedding `(B, T, C)` → q/k/v `(B, T, H, D)` → attn `(B, H, T, T)`
-- [ ] `causal mask` 用 `-inf` 而不是乘 0（说得出为什么）
-- [ ] BPE：`decode(encode(s)) == s` 对中英文都成立
-- [ ] GPT 参数量在 8M–15M 之间（`sum(p.numel())` 打印出来）
-- [ ] tiny-shakespeare 训练 30 分钟内 loss < 1.5，wandb 有曲线
-- [ ] 生成 200 个字符，看起来像莎士比亚（不用很像，别是乱码）
+Given `prompt = "def __init__(self, "`:
 
-## 面试会问什么
+```python
+def __init__(self, key, level):
+        if PathUnitOVERS:
+            self._with_rowsubclass(key, level, self._init__):
+                _is_slice(-level)
+                if path_level):
+                arg = {}
+        else:
+                raise ValueError("Check set)
+```
 
-- 为什么要除以 `sqrt(d_k)`？不除会发生什么？（提示：softmax 饱和 → 梯度消失）
-- 多头和单头在参数量相同时，计算量差多少？表达能力差在哪？
-- 为什么 mask 要在 softmax 之前加 `-inf`，而不是 softmax 之后置零？
-- weight tying（embedding 和 LM head 共享权重）为什么有效？
-- pre-LN 和 post-LN 的区别？为什么现在的模型都用 pre-LN？
+It picked up Python *idioms* — method signatures, `self.` call chains,
+`raise ValueError(...)`, `@property` / `@setter` pairs, docstring blocks,
+type annotations — but no semantics: every identifier is invented.
 
-## 常见坑
+The arithmetic explains why: at 33.7 % per-character accuracy, a 20-character
+snippet has probability `0.337 ** 20 ≈ 3e-10` of being fully correct. Writing
+valid code needs ~99 % per-character accuracy, which is far beyond 4.9M
+parameters.
 
-1. **多头 reshape 顺序错**：`(B, T, H*D) -> (B, T, H, D) -> transpose(1,2) -> (B, H, T, D)`。写成 `(B, H, T, D)` 直接 reshape 会串味。
-2. **mask 用了 0**：乘 0 之后 softmax 仍然会给这些位置分配概率（分子是 0 但分母不是），必须用 `-inf`。
-3. **忘记 scale**：loss 能降但很慢，而且长序列下会崩。
-4. **lr 太大**：GPT 训练必须 warmup（前 100–500 步线性升温），否则前几步就发散。
-5. **BPE 在中文上崩**：中文按 UTF-8 字节切，一个汉字 3 个 byte，词表要留足空间。
+## Usage
 
-## 交付物
+```python
+import torch
+from train_gpt import GPT, DEVICE
+
+ckpt = torch.load("gpt_ckpt.pt", map_location=DEVICE)
+model = GPT(**ckpt["config"]).to(DEVICE)
+model.load_state_dict(ckpt["model"])
+model.eval()
+
+start = torch.tensor([[ckpt["stoi"]["d"]]], device=DEVICE)
+print("".join(ckpt["itos"][int(i)]
+              for i in model.generate(start, 200)[0].tolist()))
+```
+
+Or interactively (`python generate.py`), or drop into a ready REPL
+(`python -i repl_ready.py`).
+
+## Layout
 
 ```
-W02-transformer-tokenizer/
-├─ attention_skeleton.py   ← 单头 → 多头 → mask
-├─ bpe_skeleton.py         ← train / encode / decode
-├─ train_gpt.py            ← 组装 + 训练（自己写）
-└─ README.md               ← 形状推导 + loss 曲线截图
+bpe_skeleton.py         byte-level BPE: get_stats / merge / train / encode / decode
+attention_skeleton.py   single + multi-head attention, verified against torch SDPA
+train_gpt.py            GPT (pre-LN blocks) + training loop (warmup, cosine, early stop)
+generate.py             interactive generation -> generated/*.py
+repl_ready.py           `python -i repl_ready.py` drops you into a REPL with model loaded
+export_to_py.py         export weights to a standalone .py (int8 + base85, 6.3 MB)
+test_attention.py       6 correctness checks against a reference implementation
+plot_*.py               LR schedule, loss curves, run comparison
+notes-*.md              Chinese notes on concepts and experiments
+review-02.md            retrospective
 ```
+
+## What I got stuck on
+
+1. **Position-embedding index out of range.** I built the model with
+   `block_size=64` but `get_batch` used the module default 256, so `pos_emb`
+   (64 rows) was indexed at 255. It surfaced as a CUDA device-side assert
+   inside `torch.embedding` — nowhere near the real bug. Lesson: a
+   `device-side assert` rarely points at the line that is wrong.
+
+2. **`if step % EVAL_INTERVAL:` instead of `== 0`.** The condition is falsy when
+   the remainder is zero, so evaluation fired on *every other* step: 2,985
+   evaluations instead of 15, turning an 11-minute run into 2.5 hours.
+
+3. **`loss = loss.backward()`.** `backward()` returns `None`; this silently
+   replaced the loss tensor and would have crashed on the next line.
+
+4. **Comparing loss across corpora.** I swapped the corpus (4.4 MB → 98 MB) to
+   test whether more data helps, and val loss went *up* (1.5295 → 1.6505). The
+   comparison was meaningless: the validation set changed with the corpus. Only
+   the *trend* is comparable — 4.4 MB saturated and started rising (overfitting),
+   98 MB was still falling (under-training).
+
+## What surprised me
+
+**Warmup made no difference at this scale.** At both `lr=3e-4` and `lr=3e-3`,
+training *without* warmup converged faster and never diverged. Pre-LN plus
+AdamW's normalized update (`m̂/√v̂ ≈ ±1`) is stable enough on a 5M model.
+Warmup matters for large batches, deep stacks, and post-LN architectures.
+
+## Open questions
+
+- Does "more data lowers generalization error" survive a change in the
+  validation distribution? Only the trend was comparable here — a fair
+  data-size ablation needs a fixed held-out set.
+- Generation recomputes the entire prefix every step. For a 300-token sample
+  that is **~147× more compute than necessary** (44,160 vs 301 token-forwards).
+  KV cache is the fix; that's the next project.
+- BPE with `vocab=1024` would double the effective context (256 tokens ≈ 512
+  characters instead of 256) at the cost of ~11 % of parameters spent on
+  embeddings. Worth measuring.
+
+## Reference
+
+Architecture follows GPT-2 / nanoGPT. The BPE tokenizer, the attention
+implementation, the training harness, and these notes are mine.
