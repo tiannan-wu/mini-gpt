@@ -27,6 +27,24 @@ library. The attention block is verified element-wise against
 Loss 1.0857 means the model assigns **33.7 %** probability to the correct next
 character on average; uniform guessing would give 0.63 %.
 
+### Local metrics vs task-level metrics
+
+| metric | value | note |
+|---|---|---|
+| top-1 next-char accuracy | **70.2 %** | random 0.63 % → **111×** |
+| top-5 next-char accuracy | **88.6 %** | random 3.14 % → 28× |
+| **syntactically valid samples** | **2.0 %** | n=50, 95 % CI [0.4 %, 10.5 %], checked with `ast.parse` |
+
+Locally the model is right **70 %** of the time. Globally **only 2 of 100 samples
+parse**. Local metrics do not predict task success.
+
+A naive independence argument makes this look impossible: 30 % per-character
+error over 200 characters would give `0.7 ** 200 ≈ 1e-31`. The measured 2 % is
+far higher, which tells you the errors are *not* uniform — the model is near
+perfect on predictable characters (newlines, spaces, common keywords) and wrong
+on the hard ones (identifiers, closing brackets). Errors cluster; they do not
+spread evenly.
+
 ## What it learned (and what it didn't)
 
 Given `prompt = "def __init__(self, "`:
@@ -80,6 +98,7 @@ generate.py             interactive generation -> generated/*.py
 repl_ready.py           `python -i repl_ready.py` drops you into a REPL with model loaded
 export_to_py.py         export weights to a standalone .py (int8 + base85, 6.3 MB)
 test_attention.py       6 correctness checks against a reference implementation
+eval_metrics.py         top-1 / top-5 accuracy + syntax valid rate (task-level metric)
 plot_*.py               LR schedule, loss curves, run comparison
 notes-*.md              Chinese notes on concepts and experiments
 review-02.md            retrospective
