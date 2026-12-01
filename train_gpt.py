@@ -365,6 +365,9 @@ def train(model, datasets,stoi, itos):
                 break
 
     tag = os.path.basename(DATA_PATH).replace(".txt", "")
+    # 防呆：步数很少的试跑（如 20 步冒烟测试）绝不能覆盖正式 checkpoint
+    if MAX_STEPS < 200:
+        tag += f"_smoke{MAX_STEPS}"
     torch.save(history, f"loss_history_{tag}.pt")
     print(f"\n[已保存] loss_history_{tag}.pt（{len(history)} 个点）")
 
