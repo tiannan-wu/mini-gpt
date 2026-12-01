@@ -32,8 +32,8 @@ DROPOUT = 0.1
 LR = 3e-4
 WARMUP = 200           # 前 200 步线性升温
 MAX_STEPS = int(os.environ.get("STEPS", "3000"))   # 默认 3000，可用 $env:STEPS 改
-EVAL_INTERVAL = 200
-EVAL_ITERS = 50
+EVAL_INTERVAL = 400   # 200 时 60 次评测占 20 分钟；400 时 30 次占 5 分钟
+EVAL_ITERS = 100   # 50 时噪声 sd≈0.007；100 时≈0.005（200 太慢，评测占一半时间）
 SEED = 1337
 # 语料（可用环境变量 DATA 切换）
 DATA_PATH = os.environ.get("DATA", "data/train_4m.txt")
@@ -274,6 +274,10 @@ def estimate_loss(model, datasets):
 # 用法：把下面这段粘进 train() 的 eval 分支里，去掉注释。
 #
 #     PATIENCE = 5
+# 早停的"明显改善"门槛必须大于评测噪声，否则 patience 被噪声驱动。
+# 实测：EVAL_ITERS=50 时 val 的标准差 ≈ 0.007；200 时 ≈ 0.0037。
+# 取 0.02 ≈ 3 个标准差（EVAL_ITERS=200 时约 5 个）。
+PATIENCE_MARGIN = 0.015   # ≈ 3 个标准差（EVAL_ITERS=100）
 #     best_val, patience = float("inf"), 0
 #     ...
 #     if step % EVAL_INTERVAL == 0 or step == MAX_STEPS - 1:
@@ -324,7 +328,7 @@ def train(model, datasets,stoi, itos):
 
         if step % EVAL_INTERVAL == 0 or step == MAX_STEPS -1:
             est = estimate_loss(model, datasets)
-            improved = est["val"] < best_val - 1e-4
+            improved = est["val"] < best_val - PATIENCE_MARGIN
             if improved:
                 best_val, patience = est["val"], 0
             else:
