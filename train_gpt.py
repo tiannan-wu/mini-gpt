@@ -277,7 +277,9 @@ def estimate_loss(model, datasets):
 # 早停的"明显改善"门槛必须大于评测噪声，否则 patience 被噪声驱动。
 # 实测：EVAL_ITERS=50 时 val 的标准差 ≈ 0.007；200 时 ≈ 0.0037。
 # 取 0.02 ≈ 3 个标准差（EVAL_ITERS=200 时约 5 个）。
-PATIENCE_MARGIN = 0.015   # ≈ 3 个标准差（EVAL_ITERS=100）
+# 注：早停判断已改用「最近 3 次 val 的滑动平均」，不再用固定 margin。
+#     margin 的问题：缓慢但真实的改善（每次 0.003）永远达不到 0.015，
+#     于是 patience 一直累加，最后在 val 创新低时被误停。
 #     best_val, patience = float("inf"), 0
 #     ...
 #     if step % EVAL_INTERVAL == 0 or step == MAX_STEPS - 1:
@@ -310,7 +312,11 @@ def train(model, datasets,stoi, itos):
     optimizer = torch.optim.AdamW(model.parameters(), lr=LR)
 
     PATIENCE = 5
-    best_val, patience = float("inf"), 0
+    SMOOTH = 3            # 用最近 3 次 val 的滑动平均判断（单次噪声 sd≈0.005）
+    best_val = float("inf")     # 真实最小值，存 checkpoint 用
+    best_smooth = float("inf")  # 滑动平均的最小值，判断早停用
+    patience = 0
+    val_hist = []
     history = []          # (step, train, val)，训练结束存盘
 
     for step in range(MAX_STEPS):
@@ -328,17 +334,34 @@ def train(model, datasets,stoi, itos):
 
         if step % EVAL_INTERVAL == 0 or step == MAX_STEPS -1:
             est = estimate_loss(model, datasets)
-            improved = est["val"] < best_val - PATIENCE_MARGIN
-            if improved:
-                best_val, patience = est["val"], 0
+            history.append((step, est["train"], est["val"]))
+
+            # best_val：真实最小值（可能比平滑值低），存 checkpoint 用
+            if est["val"] < best_val:
+                best_val = est["val"]
+
+            # 早停判断用【滑动平均】：
+            # 单次 val 的评测噪声 sd≈0.005，直接比单次会被噪声骗；
+            # 而用固定 margin（如 0.015）又会漏掉缓慢但真实的改善
+            # —— 99MB 那次就是在 val 创新低（1.0304）时被误停的。
+            val_hist.append(est["val"])
+            win = val_hist[-SMOOTH:]
+            smooth = sum(win) / len(win)
+
+            if smooth < best_smooth:
+                best_smooth = smooth
+                patience = 0
+                mark = ""
             else:
                 patience += 1
-            history.append((step, est["train"], est["val"]))
-            mark = "" if improved else f"  [patience {patience}/{PATIENCE}]"
-            print(f"step {step:5d} | lr {lr:.2e} | train {est['train']:.4f} | val {est['val']:.4f}{mark}")
+                mark = f"  [patience {patience}/{PATIENCE}]"
+
+            print(f"step {step:5d} | lr {lr:.2e} | train {est['train']:.4f} "
+                  f"| val {est['val']:.4f} | sm {smooth:.4f}{mark}")
 
             if patience >= PATIENCE:
-                print(f"[early stop] val 连续 {PATIENCE} 次没降，停在第 {step} 步（best val {best_val:.4f}）")
+                print(f"[early stop] 平滑 val 连续 {PATIENCE} 次没降，"
+                      f"停在第 {step} 步（best val {best_val:.4f}）")
                 break
 
     tag = os.path.basename(DATA_PATH).replace(".txt", "")
