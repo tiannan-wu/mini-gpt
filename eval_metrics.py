@@ -82,15 +82,19 @@ def main(ckpt_path="gpt_ckpt.pt", n_per_prompt=10, n_tokens=200):
 
     # ③
     prompts = ["def ", "class ", "import ", "    return ", "if "]
-    ok, total, errs, sec = syntax_rate(model, stoi, itos, prompts, n_per_prompt, n_tokens)
+    print("=== 任务级指标（语法合法率 —— 注意：它是生成长度的函数）===")
+    print(f"  {'生成长度':>8}{'样本数':>8}{'通过':>6}{'通过率':>9}")
+    print("  " + "-" * 32)
 
-    print(f"=== 任务级指标（生成 {len(prompts)*n_per_prompt} 个样本，每个 {n_tokens} 字符）===")
-    print(f"  语法合法率 : {ok}/{total} = {ok/total:.1%}      ({sec:.0f} 秒)")
+    errs = {}
+    for ntok in (40, 120, 200):
+        ok, total, e, sec = syntax_rate(model, stoi, itos, prompts, n_per_prompt, ntok)
+        print(f"  {ntok:>8}{total:>8}{ok:>6}{ok/total:>9.1%}")
+        if ntok == 200:
+            errs = e
+
     print()
-    print("  [换算成分类指标]（把『语法正确』当正类）：")
-    print(f"     Precision = {ok}/{total} = {ok/total:.1%}")
-    print(f"     Recall    = {ok}/{total} = {ok/total:.1%}")
-    print("     -> F1 = 0（两个都是 0）")
+    print("  [注意] 报这个指标必须带上生成长度和 prompt 集，否则数字不可复现。")
 
     if errs:
         print()
