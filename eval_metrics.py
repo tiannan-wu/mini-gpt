@@ -22,7 +22,7 @@ import time
 
 import torch
 
-from train_gpt import GPT, DEVICE, load_data, get_batch
+from train_gpt import GPT, DEVICE, load_data, get_batch, DATA_PATH, VAL_PATH, VOCAB_PATH
 
 
 def topk_accuracy(model, val, n_batches=20):
@@ -66,7 +66,7 @@ def main(ckpt_path="gpt_ckpt.pt", n_per_prompt=10, n_tokens=200):
     model.eval()
 
     stoi, itos = ckpt["stoi"], ckpt["itos"]
-    _, _, _, val = load_data()
+    _, _, _, val = load_data(DATA_PATH, VAL_PATH, VOCAB_PATH)   # 用固定 val，和训练一致
     V = len(stoi)
 
     print(f"模型：{ckpt_path}  ({sum(p.numel() for p in model.parameters()):,} 参数)")

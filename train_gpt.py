@@ -31,17 +31,21 @@ N_LAYER = 6            # 层数
 DROPOUT = 0.1
 LR = 3e-4
 WARMUP = 200           # 前 200 步线性升温
-MAX_STEPS = 12000
+MAX_STEPS = int(os.environ.get("STEPS", "3000"))   # 默认 3000，可用 $env:STEPS 改
 EVAL_INTERVAL = 200
 EVAL_ITERS = 50
 SEED = 1337
-DATA_PATH = "data/input_100m_clean.txt"
+# 语料（可用环境变量 DATA 切换）
+DATA_PATH = os.environ.get("DATA", "data/train_4m.txt")
+VAL_PATH = "data/val_fixed.txt"           # 固定验证集（两个实验共用）
+VOCAB_PATH = "data/input_100m_clean.txt"  # 固定词表来源（保证 loss 可比）
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
 
 
 # ================================================================ 1. 数据
-def load_data(path: str = DATA_PATH):
+def load_data(path: str = DATA_PATH, val_path: str | None = None,
+              vocab_path: str | None = None):
     """读语料，建字符表，返回 (stoi, itos, train_data, val_data)。
 
     TODO:
@@ -57,7 +61,12 @@ def load_data(path: str = DATA_PATH):
     with open(path, encoding="utf-8") as f:
         text = f.read()
 
-    chars = sorted(set(text))
+    vocab_src = text
+    if vocab_path:
+        with open(vocab_path, encoding="utf-8") as f:
+            vocab_src = f.read()
+
+    chars = sorted(set(vocab_src))
 
     stoi = {ch: i for i, ch in enumerate(chars)}
     itos = {i: ch for i, ch in enumerate(chars)}
@@ -67,8 +76,14 @@ def load_data(path: str = DATA_PATH):
         ids.append(stoi[ch])
     data = torch.tensor(ids, dtype = torch.long)
 
-    train_data = data[: len(data)*9//10]
-    val_data = data[len(data)*9//10:]
+    if val_path:
+        with open(val_path, encoding="utf-8") as f:
+            val_text = f.read()
+        train_data = data
+        val_data = torch.tensor([stoi[c] for c in val_text if c in stoi], dtype=torch.long)
+    else:
+        train_data = data[: len(data)*9//10]
+        val_data = data[len(data)*9//10:]
 
     print(f"语料数据 {len(text):,} 字符，词表 {len(chars)}")
     return stoi, itos, train_data, val_data
@@ -322,8 +337,9 @@ def train(model, datasets,stoi, itos):
                 print(f"[early stop] val 连续 {PATIENCE} 次没降，停在第 {step} 步（best val {best_val:.4f}）")
                 break
 
-    torch.save(history, "loss_history.pt")
-    print(f"\n[已保存] loss_history.pt（{len(history)} 个点）")
+    tag = os.path.basename(DATA_PATH).replace(".txt", "")
+    torch.save(history, f"loss_history_{tag}.pt")
+    print(f"\n[已保存] loss_history_{tag}.pt（{len(history)} 个点）")
 
     # 保存 checkpoint：必须连配置和词表一起存，否则加载时不知道模型结构
     ckpt = {
@@ -337,9 +353,9 @@ def train(model, datasets,stoi, itos):
         "step": step,
         "best_val": best_val,
     }
-    torch.save(ckpt, "gpt_ckpt.pt")
-    print(f"[已保存] gpt_ckpt.pt（{sum(p.numel() for p in model.parameters())/1e6:.2f}M 参数，"
-          f"{os.path.getsize('gpt_ckpt.pt')/1e6:.1f} MB）")
+    torch.save(ckpt, f"gpt_ckpt_{tag}.pt")
+    print(f"[已保存] gpt_ckpt_{tag}.pt（{sum(p.numel() for p in model.parameters())/1e6:.2f}M 参数，"
+          f"{os.path.getsize(f'gpt_ckpt_{tag}.pt')/1e6:.1f} MB）")
 
     # ---------------- 交互式生成 ----------------
     print("\n" + "=" * 60)
@@ -375,7 +391,7 @@ def main():
     torch.manual_seed(SEED)
     print(f"device = {DEVICE}")
 
-    stoi, itos, train_data, val_data = load_data()
+    stoi, itos, train_data, val_data = load_data(DATA_PATH, VAL_PATH, VOCAB_PATH)
     datasets = {"train": train_data, "val": val_data}
 
     model = GPT(vocab_size=len(stoi)).to(DEVICE)
