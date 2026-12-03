@@ -177,11 +177,7 @@ class BPETokenizer:
             用 errors="replace" 兜底（正常数据不会触发）。
         """
         # TODO（2 行）
-        out = b''
-        for i in ids:
-            out += self.vocab[i]
-        decoded = out.decode("utf-8", errors="replace")
-        return decoded
+        return b''.join(self.vocab[i] for i in ids).decode("utf-8",errors="replace")
 
 # ============================================================== 验收
 if __name__ == "__main__":
