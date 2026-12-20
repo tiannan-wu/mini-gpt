@@ -18,8 +18,10 @@ library. The attention block is verified element-wise against
 | initial loss | 5.26 (vs `ln(159) = 5.07`, i.e. random guessing) |
 | attention check | max abs diff = **0.0** vs torch SDPA |
 
-Loss 1.0857 means the model assigns **33.7 %** probability to the correct next
-character on average; uniform guessing would give 0.63 %.
+Loss 1.0857 → perplexity `exp(1.0857) ≈ 2.96`; the geometric-mean probability
+assigned to the correct next character is `exp(−1.0857) ≈ 33.8 %`. Uniform
+guessing would give 0.63 %. This is **not** top-1 accuracy (70.2 % below) —
+probability and accuracy are different metrics.
 
 ### Local metrics vs task-level metrics
 
@@ -32,12 +34,10 @@ character on average; uniform guessing would give 0.63 %.
 Locally the model is right **70 %** of the time. Globally **only 2 of 100 samples
 parse**. Local metrics do not predict task success.
 
-A naive independence argument makes this look impossible: 30 % per-character
-error over 200 characters would give `0.7 ** 200 ≈ 1e-31`. The measured 2 % is
-far higher, which tells you the errors are *not* uniform — the model is near
-perfect on predictable characters (newlines, spaces, common keywords) and wrong
-on the hard ones (identifiers, closing brackets). Errors cluster; they do not
-spread evenly.
+Per-character accuracy does not determine whether a 200-character sample is
+syntactically valid: syntax is a sequence-level property, and a single unclosed
+bracket can invalidate a whole sample. The 2 % parse rate is measured directly
+with `ast.parse`; it is not implied by the 70.2 % next-character accuracy.
 
 ## What it learned (and what it didn't)
 
@@ -58,10 +58,11 @@ It picked up Python *idioms* — method signatures, `self.` call chains,
 `raise ValueError(...)`, `@property` / `@setter` pairs, docstring blocks,
 type annotations — but no semantics: every identifier is invented.
 
-The arithmetic explains why: at 33.7 % per-character accuracy, a 20-character
-snippet has probability `0.337 ** 20 ≈ 3e-10` of being fully correct. Writing
-valid code needs ~99 % per-character accuracy, which is far beyond 4.9M
-parameters.
+The arithmetic above also shows why the naive `0.337 ** 20` argument is wrong:
+33.8 % is the geometric-mean probability assigned to the correct next
+character, not per-character accuracy (70.2 %). Treating them as the same and
+raising to the 20th power is invalid. The actual failure is long-range
+consistency (2 % parse), which neither loss nor top-1 accuracy shows.
 
 ## Usage
 
